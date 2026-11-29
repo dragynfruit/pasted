@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use tera::Context;
 
-use super::error::{Error, render_error, create_fallback_response};
+use super::error::{Error, create_fallback_response, render_error};
 use crate::{state::AppState, templates::TEMPLATES};
 
 pub static DEPLOY_DATE: OnceLock<String> = OnceLock::new();

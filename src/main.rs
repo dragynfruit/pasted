@@ -1,4 +1,3 @@
-use axum;
 use state::AppState;
 use std::env;
 use tokio::net::TcpListener;

@@ -21,10 +21,10 @@ fn safe_render_template<T: serde::Serialize>(
     template_name: &str,
     context: &T,
 ) -> Result<String, AppError> {
-    let ctx = Context::from_serialize(context).map_err(|e| AppError::Template(e))?;
+    let ctx = Context::from_serialize(context).map_err(AppError::Template)?;
     TEMPLATES
         .render(template_name, &ctx)
-        .map_err(|e| AppError::Template(e))
+        .map_err(AppError::Template)
 }
 
 // Helper function to create HTML responses
@@ -61,11 +61,13 @@ async fn archive(State(state): State<AppState>, format: Option<Path<String>>) ->
         Ok(dom) => {
             let archive_page = match ArchivePage::from_html(&dom) {
                 Ok(page) => page,
-                Err(e) => return error::render_error(PasteError::new(
-                    500,
-                    format!("Failed to parse archive page: {}", e),
-                    error::ErrorSource::Internal,
-                )),
+                Err(e) => {
+                    return error::render_error(PasteError::new(
+                        500,
+                        format!("Failed to parse archive page: {}", e),
+                        error::ErrorSource::Internal,
+                    ));
+                }
             };
             match safe_render_template("archive.html", &archive_page) {
                 Ok(rendered) => match create_html_response(rendered, 200) {

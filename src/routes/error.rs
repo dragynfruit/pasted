@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    http::{StatusCode, HeaderValue},
+    http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -33,9 +33,7 @@ pub enum AppError {
     Database(sled::Error),
     Io(std::io::Error),
     Server(String),
-    Parser(String),
     DateParse(chrono::ParseError),
-    Custom { status: u16, message: String },
 }
 
 impl std::fmt::Display for AppError {
@@ -46,9 +44,7 @@ impl std::fmt::Display for AppError {
             AppError::Database(err) => write!(f, "Database error: {}", err),
             AppError::Io(err) => write!(f, "IO error: {}", err),
             AppError::Server(msg) => write!(f, "Server error: {}", msg),
-            AppError::Parser(msg) => write!(f, "Parser error: {}", msg),
             AppError::DateParse(err) => write!(f, "Date parsing error: {}", err),
-            AppError::Custom { message, .. } => write!(f, "{}", message),
         }
     }
 }
@@ -119,13 +115,6 @@ impl From<AppError> for Error {
                 stack_trace: None,
                 source: ErrorSource::Internal,
             },
-            AppError::Parser(msg) => Error {
-                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                message: format!("Parsing failed: {}", msg),
-                details: None,
-                stack_trace: None,
-                source: ErrorSource::Internal,
-            },
             AppError::DateParse(parse_err) => Error {
                 status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                 message: "Date parsing failed".to_string(),
@@ -137,14 +126,15 @@ impl From<AppError> for Error {
                 },
                 source: ErrorSource::Internal,
             },
-            AppError::Custom { status, message } => Error {
-                status,
-                message,
-                details: None,
-                stack_trace: None,
-                source: ErrorSource::Internal,
-            },
         }
+    }
+}
+
+fn valid_status(status: u16) -> u16 {
+    if (100..=599).contains(&status) {
+        status
+    } else {
+        StatusCode::BAD_GATEWAY.as_u16()
     }
 }
 
@@ -165,11 +155,17 @@ impl From<ClientError> for Error {
         match err {
             ClientError::UreqError(error) => {
                 let (status, message) = match error {
-                    ureq::Error::StatusCode(code) => (code, "".to_string()),
+                    ureq::Error::StatusCode(code) => (
+                        valid_status(code),
+                        format!("Upstream returned HTTP {}", code),
+                    ),
                     ureq::Error::Http(transport) => {
                         (StatusCode::BAD_GATEWAY.as_u16(), transport.to_string())
                     }
-                    _ => (0, "Unknown".to_string()),
+                    other => (
+                        StatusCode::BAD_GATEWAY.as_u16(),
+                        format!("Upstream request failed: {}", other),
+                    ),
                 };
                 Error::new(status, message, ErrorSource::Upstream)
             }
@@ -208,10 +204,9 @@ impl From<tera::Error> for Error {
 pub fn create_fallback_response(message: &str) -> Response<Body> {
     let mut response = Response::new(Body::from(message.to_string()));
     *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
-    response.headers_mut().insert(
-        "Content-Type",
-        HeaderValue::from_static("text/html")
-    );
+    response
+        .headers_mut()
+        .insert("Content-Type", HeaderValue::from_static("text/html"));
     response
 }
 

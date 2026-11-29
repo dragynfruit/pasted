@@ -1,7 +1,7 @@
 use axum::http::Response;
 use scraper::Html;
-use std::fmt;
-use ureq::{Agent, Body};
+use std::{env, fmt, time::Duration};
+use ureq::{Agent, Body, config::IpFamily};
 
 #[derive(Clone)]
 pub struct Client {
@@ -37,8 +37,19 @@ impl fmt::Display for ClientError {
 
 impl Client {
     pub fn new() -> Self {
+        let config = Agent::config_builder()
+            .max_redirects(0)
+            .user_agent(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+                 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+            )
+            .accept("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .ip_family(ip_family_from_env())
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build();
+
         Self {
-            agent: Agent::config_builder().max_redirects(0).build().new_agent(),
+            agent: Agent::new_with_config(config),
         }
     }
 
@@ -84,6 +95,18 @@ impl Client {
     }
 }
 
+fn ip_family_from_env() -> IpFamily {
+    match env::var("PASTED_IP_FAMILY")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ipv4" | "v4" => IpFamily::Ipv4Only,
+        "ipv6" | "v6" => IpFamily::Ipv6Only,
+        _ => IpFamily::Any,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,7 +140,7 @@ mod tests {
     fn test_get_bytes() {
         let client = Client::new();
         match client.get_bytes("https://pastebin.com") {
-            Ok(response) => assert!(response.len() > 0),
+            Ok(response) => assert!(!response.is_empty()),
             Err(_) => {
                 // Network failures are acceptable in tests
                 println!("Network request failed (expected in some environments)");

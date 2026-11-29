@@ -13,18 +13,6 @@ impl AppState {
         Self { client, db }
     }
 
-    pub fn default() -> Self {
-        let client = Client::new();
-        let db = Config::default()
-            .path("cache")
-            .flush_every_ms(Some(1000))
-            .mode(Mode::HighThroughput)
-            .open()
-            .unwrap();
-
-        Self::new(client, db)
-    }
-
     pub fn try_default() -> Result<Self, sled::Error> {
         let client = Client::new();
         let db = Config::default()

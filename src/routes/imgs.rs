@@ -158,7 +158,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_icon() {
-        let state = AppState::default();
+        let state = AppState::try_default().expect("Failed to open icon cache");
         let response = icon(
             State(state.clone()),
             Path((

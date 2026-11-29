@@ -4,16 +4,8 @@ use serde::Serialize;
 
 use crate::constants::URL;
 
-use super::{FromElement, FromHtml, parse_date};
-use super::utils::{safe_text_content, safe_attr_content, safe_select, safe_parse_number};
-
-// Helper function to safely parse dates with fallback to 0
-fn safe_parse_date(date_str: &str) -> i64 {
-    parse_date(date_str).unwrap_or_else(|e| {
-        eprintln!("Failed to parse date '{}': {}", date_str, e);
-        0 // Unix epoch as fallback
-    })
-}
+use super::utils::{safe_attr_content, safe_parse_number, safe_select, safe_text_content};
+use super::{FromElement, FromHtml, parse_date_or_default};
 
 // Pre-compiled selectors to avoid unwrap() calls
 static SELECTOR_META_OG_URL: Lazy<Selector> =
@@ -37,7 +29,9 @@ static SELECTOR_DATE_TEXT: Lazy<Selector> =
 static SELECTOR_PRO: Lazy<Selector> =
     Lazy::new(|| Selector::parse(".pro").expect("Valid CSS selector"));
 static SELECTOR_MAINTABLE_TR: Lazy<Selector> =
-    Lazy::new(|| Selector::parse(".maintable>tbody>tr").expect("Valid CSS selector"));
+    Lazy::new(|| Selector::parse(".maintable tr").expect("Valid CSS selector"));
+static SELECTOR_TD: Lazy<Selector> =
+    Lazy::new(|| Selector::parse("td").expect("Valid CSS selector"));
 static SELECTOR_USERNAME: Lazy<Selector> =
     Lazy::new(|| Selector::parse(".username").expect("Valid CSS selector"));
 static SELECTOR_USERNAME_A: Lazy<Selector> =
@@ -87,6 +81,11 @@ impl FromElement for UserPaste {
 
         let format = safe_attr_content(safe_select(parent, &SELECTOR_TD_CHILD_6_A), "href")
             .replace("/archive/", "");
+        let format = if format.is_empty() {
+            "text".to_string()
+        } else {
+            format
+        };
 
         Ok(UserPaste {
             id,
@@ -117,8 +116,7 @@ pub struct User {
 impl FromHtml for User {
     fn from_html(dom: &Html) -> Result<Self, String> {
         let meta_element = dom.select(&SELECTOR_META_OG_URL).next();
-        let username = safe_attr_content(meta_element, "content")
-            .replace(&format!("{URL}/u/"), "");
+        let username = safe_attr_content(meta_element, "content").replace(&format!("{URL}/u/"), "");
 
         let parent = match dom.select(&SELECTOR_USER_VIEW).next() {
             Some(p) => p,
@@ -147,8 +145,8 @@ impl FromHtml for User {
         let website = safe_select(&parent, &SELECTOR_WEB)
             .and_then(|e| e.value().attr("href").map(|s| s.to_owned()));
 
-        let location = safe_select(&parent, &SELECTOR_LOCATION)
-            .map(|e| e.text().collect::<String>());
+        let location =
+            safe_select(&parent, &SELECTOR_LOCATION).map(|e| e.text().collect::<String>());
 
         let profile_views: u32 = safe_select(&parent, &SELECTOR_VIEWS_NOT_ALL)
             .map(|el| safe_parse_number(&el.text().collect::<String>()))
@@ -164,16 +162,15 @@ impl FromHtml for User {
 
         let date_joined = safe_select(&parent, &SELECTOR_DATE_TEXT)
             .and_then(|el| el.value().attr("title"))
-            .map(|date_str| safe_parse_date(date_str))
+            .map(parse_date_or_default)
             .unwrap_or(0);
 
         let pro = safe_select(&parent, &SELECTOR_PRO).is_some();
 
         let pastes = dom
             .select(&SELECTOR_MAINTABLE_TR)
-            .enumerate()
-            .filter(|&(i, _)| i != 0)
-            .map(|(_, v)| UserPaste::from_element(&v))
+            .filter(|row| safe_select(row, &SELECTOR_TD).is_some())
+            .map(|row| UserPaste::from_element(&row))
             .collect::<Result<Vec<UserPaste>, String>>()?;
 
         Ok(User {
@@ -229,6 +226,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_parse_user_pastes_from_wrapped_rows() {
+        let dom = Html::parse_document(
+            r#"
+            <html>
+                <head>
+                    <meta property="og:url" content="https://pastebin.com/u/testuser">
+                </head>
+                <body>
+                    <div class="user-view">
+                        <table class="maintable">
+                            <tbody>
+                                <div data-key="1">
+                                    <tr>
+                                        <td><a href="/abcd1234">Test paste</a></td>
+                                        <td>Oct 6th, 2026</td>
+                                        <td>Never</td>
+                                        <td>1,234</td>
+                                        <td>2</td>
+                                        <td><a href="/archive/text">text</a></td>
+                                    </tr>
+                                </div>
+                            </tbody>
+                        </table>
+                    </div>
+                </body>
+            </html>
+        "#,
+        );
+
+        let user = User::from_html(&dom).unwrap();
+
+        assert_eq!(user.pastes.len(), 1);
+        assert_eq!(user.pastes[0].id, "abcd1234");
+        assert_eq!(user.pastes[0].title, "Test paste");
+        assert_eq!(user.pastes[0].views, 1234);
+        assert_eq!(user.pastes[0].num_comments, 2);
+        assert_eq!(user.pastes[0].format, "text");
+    }
+
+    #[test]
     fn test_parse_simple_user() {
         let dom = Html::parse_document(
             r#"
@@ -252,8 +289,8 @@ mod tests {
         .expect("Should not error");
 
         assert_eq!(user.username, "user");
-        assert_eq!(user.registered, true);
-        assert_eq!(user.pro, true);
+        assert!(user.registered);
+        assert!(user.pro);
         assert_eq!(user.icon_url, "/imgs/user.png");
     }
 
@@ -279,7 +316,7 @@ mod tests {
 
         // Should not panic and should return default values
         assert_eq!(user.username, "");
-        assert_eq!(user.registered, false);
+        assert!(!user.registered);
         assert_eq!(user.icon_url, "/imgs/user.png");
     }
 
@@ -333,7 +370,7 @@ mod tests {
         assert_eq!(user.paste_views, 0);
         assert_eq!(user.rating, 0.0);
         assert_eq!(user.date_joined, 0);
-        assert_eq!(user.pro, false);
+        assert!(!user.pro);
         assert_eq!(user.pastes.len(), 0);
     }
 

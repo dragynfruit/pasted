@@ -4,16 +4,18 @@ use serde::Serialize;
 
 use crate::constants::URL;
 
+use super::utils::{safe_attr_content, safe_select, safe_text_content};
 use super::{FromElement, FromHtml};
-use super::utils::{safe_text_content, safe_attr_content, safe_select};
 
 // Pre-compiled selectors to avoid unwrap() calls
 static SELECTOR_META_OG_URL: Lazy<Selector> =
     Lazy::new(|| Selector::parse("meta[property='og:url']").expect("Valid CSS selector"));
-static SELECTOR_ARCHIVE_TABLE: Lazy<Selector> =
-    Lazy::new(|| Selector::parse(".archive-table").expect("Valid CSS selector"));
+static SELECTOR_MAINTABLE: Lazy<Selector> =
+    Lazy::new(|| Selector::parse(".maintable").expect("Valid CSS selector"));
 static SELECTOR_MAINTABLE_TR: Lazy<Selector> =
-    Lazy::new(|| Selector::parse(".maintable>tbody>tr").expect("Valid CSS selector"));
+    Lazy::new(|| Selector::parse(".maintable tr").expect("Valid CSS selector"));
+static SELECTOR_TD: Lazy<Selector> =
+    Lazy::new(|| Selector::parse("td").expect("Valid CSS selector"));
 static SELECTOR_TD_CHILD_1_A: Lazy<Selector> =
     Lazy::new(|| Selector::parse("td:nth-child(1)>a").expect("Valid CSS selector"));
 static SELECTOR_TD_CHILD_2: Lazy<Selector> =
@@ -33,6 +35,7 @@ impl FromElement for Archive {
     fn from_element(parent: &ElementRef) -> Result<Self, String> {
         let id_link = safe_select(parent, &SELECTOR_TD_CHILD_1_A);
         let id = safe_attr_content(id_link, "href").replace("/", "");
+        let id = id.split('?').next().unwrap_or(&id).to_string();
 
         let title = safe_text_content(id_link);
 
@@ -40,6 +43,11 @@ impl FromElement for Archive {
 
         let format_link = safe_select(parent, &SELECTOR_TD_CHILD_3_A);
         let format = safe_attr_content(format_link, "href").replace("/archive/", "");
+        let format = if format.is_empty() {
+            "text".to_string()
+        } else {
+            format
+        };
 
         Ok(Archive {
             id,
@@ -65,14 +73,11 @@ impl FromHtml for ArchivePage {
                 .replace("/", ""),
         );
 
-        let parent = dom.select(&SELECTOR_ARCHIVE_TABLE).next();
-
-        let archives = match parent {
-            Some(parent_elem) => parent_elem
+        let archives = match dom.select(&SELECTOR_MAINTABLE).next() {
+            Some(_) => dom
                 .select(&SELECTOR_MAINTABLE_TR)
-                .enumerate()
-                .filter(|&(i, _)| i != 0)
-                .map(|(_, v)| Archive::from_element(&v))
+                .filter(|row| safe_select(row, &SELECTOR_TD).is_some())
+                .map(|row| Archive::from_element(&row))
                 .collect::<Result<Vec<Archive>, String>>()?,
             None => Vec::new(),
         };
@@ -96,6 +101,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_parse_archive_from_wrapped_rows() {
+        let dom = Html::parse_document(
+            r#"
+            <html>
+                <body>
+                    <table class="maintable">
+                        <tbody>
+                            <div data-key="1">
+                                <tr>
+                                    <td><a href="/abcd1234?source=archive">Test paste</a></td>
+                                    <td>21 days ago</td>
+                                    <td><a href="/archive/css">CSS</a></td>
+                                </tr>
+                            </div>
+                        </tbody>
+                    </table>
+                </body>
+            </html>
+        "#,
+        );
+
+        let archive = ArchivePage::from_html(&dom).unwrap();
+
+        assert_eq!(archive.archives.len(), 1);
+        assert_eq!(archive.archives[0].id, "abcd1234");
+        assert_eq!(archive.archives[0].title, "Test paste");
+        assert_eq!(archive.archives[0].format, "css");
+    }
+
+    #[test]
     fn test_parse_archive_with_missing_elements() {
         // Test Archive::from_element with missing elements
         let dom = Html::parse_document(
@@ -116,10 +151,7 @@ mod tests {
         "#,
         );
 
-        let element = dom
-            .select(&Selector::parse("tr").unwrap())
-            .next()
-            .unwrap();
+        let element = dom.select(&Selector::parse("tr").unwrap()).next().unwrap();
 
         let archive = Archive::from_element(&element).expect("Should not error");
 
@@ -127,7 +159,7 @@ mod tests {
         assert_eq!(archive.id, "");
         assert_eq!(archive.title, "");
         assert_eq!(archive.age, "");
-        assert_eq!(archive.format, "");
+        assert_eq!(archive.format, "text");
     }
 
     #[test]

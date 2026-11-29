@@ -1,4 +1,4 @@
-{% macro generate_style() %}
+{% component generate_style() %}
 <style>
     .container {
         display: flex;
@@ -76,9 +76,9 @@
         color: var(--text-color);
     }
 </style>
-{% endmacro generate_style %}
+{% endcomponent generate_style %}
 
-{% macro generate_container(container) %}
+{% component generate_container(container) %}
 <div class="container">
     <div class="container-top">
         <div class="container-top-left">
@@ -130,4 +130,4 @@
         <pre class="container-content">{{ container.content }}</pre>
     </div>
 </div>
-{% endmacro generate_container %}
+{% endcomponent generate_container %}

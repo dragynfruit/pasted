@@ -4,6 +4,8 @@ services:
   pasted:
     image: ghcr.io/dragynfruit/pasted:latest
     container_name: "pasted"
+    environment:
+      PASTED_IP_FAMILY: ${PASTED_IP_FAMILY:-any}
     ports:
       - "3000:3000"
     volumes:

@@ -1,4 +1,3 @@
-{% import "container.html" as container_macros %}
 {% extends "base.html" %}
 {% block title %}View{% endblock title %}
 {% block seo %}
@@ -32,7 +31,7 @@
 {% endblock seo %}
 {% block head %}
 {{ super() }}
-{{ container_macros::generate_style() }}
+{{<generate_style/>}}
 <style>
     #paste {
         margin: 0 auto;
@@ -139,7 +138,7 @@
         </div>
     </div>
 
-    {{ container_macros::generate_container(container=container) }}
+    {{<generate_container container={container}/>}}
 
     {% if not locked %}
     <div id="comments">
@@ -169,7 +168,7 @@
                         {% endif %}
                     </div>
                 </div>
-                {{ container_macros::generate_container(container=comment.container) }}
+                {{<generate_container container={comment.container}/>}}
             </li>
             {% endfor %}
         </ul>

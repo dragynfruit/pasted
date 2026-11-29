@@ -6,7 +6,7 @@ use tera::Context;
 
 use crate::{constants::URL, parsers::paste, state::AppState, templates::TEMPLATES};
 
-use super::error::{self, Error, ErrorSource, render_error, create_fallback_response};
+use super::error::{self, Error, ErrorSource, create_fallback_response, render_error};
 
 #[derive(Deserialize)]
 struct Post {
@@ -50,7 +50,7 @@ async fn post_create(
     let csrf = state
         .client
         .get_html(format!("{URL}/").as_str())
-        .map_err(|e| error::construct_error(e))?;
+        .map_err(error::construct_error)?;
 
     let csrf = paste::get_csrftoken(&csrf).unwrap_or_default();
 
@@ -84,7 +84,7 @@ async fn post_create(
     let response = state
         .client
         .post_response(format!("{URL}/").as_str(), form)
-        .map_err(|e| error::construct_error(e))?;
+        .map_err(error::construct_error)?;
 
     let paste_id = response
         .headers()
@@ -114,7 +114,7 @@ async fn post_create(
             ))
         })?;
 
-    Ok(Response::builder()
+    Response::builder()
         .status(response.status())
         .header("Location", format!("/{paste_id}"))
         .header("Content-Type", "text/html")
@@ -125,5 +125,5 @@ async fn post_create(
                 format!("Failed to build redirect response: {}", e),
                 ErrorSource::Internal,
             ))
-        })?)
+        })
 }
